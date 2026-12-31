@@ -1,0 +1,64 @@
+name: Build ReDroid Scrcpy APK
+on:
+  push:
+    paths:
+      - "**.zip"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: redroid-scrcpy-build
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Ambil ZIP terbaru
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIP=""
+          BEST=-1
+          for f in *.zip; do
+            [ -e "$f" ] || continue
+            T="$(git log -1 --format=%ct -- "$f" 2>/dev/null || echo 0)"
+            echo "kandidat: $f commit_time=$T"
+            if [ "$T" -ge "$BEST" ]; then BEST="$T"; ZIP="$f"; fi
+          done
+          if [ -z "$ZIP" ]; then echo "Tidak ada file .zip di root repo"; exit 1; fi
+          echo "ZIP dipakai: $ZIP"
+          rm -rf project && mkdir project
+          unzip -q "$ZIP" -d project
+          ROOT="$(dirname "$(find project -name settings.gradle | head -n 1)")"
+          if [ -z "$ROOT" ] || [ "$ROOT" = "." ]; then echo "settings.gradle tidak ketemu di ZIP"; exit 1; fi
+          echo "PROJECT_ROOT=$ROOT" >> "$GITHUB_ENV"
+          ls -la "$ROOT"
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Setup Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Siapkan Android SDK 35
+        shell: bash
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Build APK release
+        shell: bash
+        working-directory: ${{ env.PROJECT_ROOT }}
+        run: gradle --no-daemon assembleRelease -x lint
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ReDroid-Scrcpy-APK
+          path: ${{ env.PROJECT_ROOT }}/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
